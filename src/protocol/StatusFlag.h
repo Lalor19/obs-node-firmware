@@ -9,7 +9,7 @@
  /** @brief Bits in the packet status field.
   *  Bits 0-1 hold the ack request, 2 the FEC flag and 3-7 are reserved (per ahoi docs).
   */
- enum StatusFlag : uint_8t {
+ enum StatusFlag : uint8_t {
     ACK_NONE = 0x00,    // No ack requested.
     ACK_PLAIN = 0x01,   // Request an ack.
     ACK_RANGING = 0x02, // Request an ack with ranging info.

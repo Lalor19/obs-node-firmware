@@ -7,9 +7,11 @@
 #include "app/EventLogger.h"
 #include "app/DataLogger.h"
 #include "app/RequestHandler.h"
+#include "app/CommWindow.h"
 #include "hardware/Rtc.h"
 #include "hardware/CsvStorage.h"
 #include "hardware/AhoiModem.h"
+#include "hardware/ModemPower.h"
 #include "hardware/PressureSensor.h"
 
 const uint8_t SURFACE_ADDRESS = 2;     // ahoi address of the surface modem
@@ -17,10 +19,11 @@ const uint32_t MODEM_BAUD = 115200;    // check against the modem's configuratio
 const uint32_t SENSOR_BAUD = 9600;     // Digiquartz default
 const uint32_t WATCHDOG_MS = 8000;     // reboot if loop() stalls this long; longer than the 3 s sensor timeout
 const pin_size_t RTC_ALARM_PIN = 9;    // DS3231 SQW, goes low at the start of every minute
+const pin_size_t MODEM_POWER_PIN = 10; // MOSFET gate: HIGH = modem on
+const uint32_t MODEM_BOOT_MS = 3000;   // time for the modem to start after power-on; check with the real modem
 
-// TODO: set to the GPIO pins wired to the RS-232 level shifter (check the Adalogger pinout).
-const pin_size_t SENSOR_TX_PIN = 10;
-const pin_size_t SENSOR_RX_PIN = 11;
+const pin_size_t SENSOR_TX_PIN = 24;
+const pin_size_t SENSOR_RX_PIN = 25;
 
 Rtc rtc(Wire);
 CsvStorage storage("data");
@@ -28,8 +31,11 @@ SerialPIO sensorSerial(SENSOR_TX_PIN, SENSOR_RX_PIN);
 PressureSensor sensor(sensorSerial);
 DataLogger dataLogger(sensor, rtc, storage);
 AhoiModem modem(Serial1, SURFACE_ADDRESS);
+ModemPower modemPower(MODEM_POWER_PIN, Serial1, MODEM_BAUD, MODEM_BOOT_MS);
 RequestHandler requestHandler(modem, storage);
+CommWindow window(1, 12, 15);          // 12:00-15:00 UTC on the 1st of each month.
 
+bool rtcOk = false;
 bool alarmOk = false;                  // False: no RTC alarm, so time readings with millis() instead
 volatile bool alarmFired = false;      // Set by the interrupt, read in loop()
 unsigned long lastSampleMs = 0;
@@ -72,8 +78,10 @@ void sleepUntilInterrupt() {
 }
 
 void setup() {
+    modemPower.begin();                     // Modem off until a window opens.
+
     Wire.begin();
-    bool rtcOk = rtc.begin();
+    rtcOk = rtc.begin();
     bool sdOk = storage.begin();
 
     EventLogger::init("log.txt", rtcOk ? &rtc : nullptr);
@@ -91,7 +99,6 @@ void setup() {
     if (!alarmOk) EventLogger::write("rtc: minute alarm unavailable, not sleeping");
 
     sensorSerial.begin(SENSOR_BAUD);
-    Serial1.begin(MODEM_BAUD);
     EventLogger::write("node started");
 
     rp2040.wdt_begin(WATCHDOG_MS);
@@ -114,8 +121,13 @@ void loop() {
         dataLogger.sample();
     }
 
-    // TODO: only during communication windows.
-    requestHandler.poll();
+    // Modem on only during the window. Without an RTC the window can't be known,
+    // so keep the modem on to stay reachable.
+    modemPower.set(rtcOk ? window.isOpen(rtc.now()) : true);
+
+    if (modemPower.isOn()) {
+        requestHandler.poll();
+    }
 
     if (alarmOk) {
         sleepUntilInterrupt();

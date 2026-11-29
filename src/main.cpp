@@ -1,6 +1,7 @@
 #ifndef PIO_UNIT_TESTING
 #include <Arduino.h>
 #include <Wire.h>
+#include <hardware/watchdog.h>
 #include "app/EventLogger.h"
 #include "app/DataLogger.h"
 #include "app/RequestHandler.h"
@@ -12,6 +13,7 @@
 const uint8_t SURFACE_ADDRESS = 2;     // ahoi address of the surface modem
 const uint32_t MODEM_BAUD = 115200;    // check against the modem's configuration
 const uint32_t SENSOR_BAUD = 9600;     // Digiquartz default
+const uint32_t WATCHDOG_MS = 8000;     // reboot if loop() stalls this long; longer than the 3 s sensor timeout
 
 // TODO: set to the GPIO pins wired to the RS-232 level shifter (check the Adalogger pinout).
 const pin_size_t SENSOR_TX_PIN = 10;
@@ -52,12 +54,20 @@ void setup() {
     if (!rtcOk) EventLogger::write("rtc: DS3231 not found");
     if (!sdOk) EventLogger::write("storage: SD card not found");
 
+    // Record whether the last restart came from the watchdog, i.e. after a hang.
+    if (watchdog_enable_caused_reboot()) {
+        EventLogger::write("watchdog: recovered from a hang");
+    }
+
     sensorSerial.begin(SENSOR_BAUD);
     Serial1.begin(MODEM_BAUD);
     EventLogger::write("node started");
+
+    rp2040.wdt_begin(WATCHDOG_MS);
 }
 
 void loop() {
+    rp2040.wdt_reset();   // tell the watchdog the loop is still running
     handleSerialCommands();
 
     // Take one reading at the start of every minute.

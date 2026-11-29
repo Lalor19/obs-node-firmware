@@ -1,6 +1,7 @@
 #include <unity.h>
 #include "protocol/AhoiFrame.h"
 #include "protocol/AhoiPacket.h"
+#include "EventLoggerDouble.h"
 
 void setUp() {}
 void tearDown() {}

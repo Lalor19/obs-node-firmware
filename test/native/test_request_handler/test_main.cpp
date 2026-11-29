@@ -1,15 +1,9 @@
 #include <unity.h>
 #include "app/RequestHandler.h"
 #include "app/Compressor.h"
-#include "app/EventLogger.h"
+#include "EventLoggerDouble.h"
 #include "LinkDouble.h"
 #include "StorageDouble.h"
-
-// The real EventLogger needs Arduino, so the native test uses a double.
-namespace EventLogger {
-    bool init(const char*, IRtc*) { return true; }
-    void write(const char*) {}
-}
 
 const uint32_t T0 = 1794355200;   // 2026-11-16 00:00 UTC
 

@@ -1,6 +1,7 @@
 #include <unity.h>
 #include <stdio.h>
 #include "app/Compressor.h"
+#include "EventLoggerDouble.h"
 
 void setUp() {}
 void tearDown() {}

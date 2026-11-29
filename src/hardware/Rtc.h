@@ -15,6 +15,14 @@ public:
     bool setTime(time_t t);
     time_t now() override;
 
+    /** @brief Makes the SQW pin go low at the start of every minute.
+     *  @return False on failure.
+     */
+    bool enableMinuteAlarm();
+
+    /** @brief Clears the alarm, so SQW goes high again until the next mnute. */
+    void clearAlarm();
+
 private:
     TwoWire& wire; 
     RTC_DS3231 rtc;

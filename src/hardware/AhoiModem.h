@@ -27,7 +27,7 @@ public:
     uint32_t packetsSent() const { return sentCount; }
 
     /** Number of acks received from surface modem. */
-    uint32_t acksReceived() const { ackCount; }
+    uint32_t acksReceived() const { return ackCount; }
 
 private:
     Stream& serial;

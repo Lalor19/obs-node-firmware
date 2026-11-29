@@ -2,6 +2,8 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <hardware/watchdog.h>
+#include <hardware/structs/watchdog.h>
+#include <hardware/sync.h>
 #include "app/EventLogger.h"
 #include "app/DataLogger.h"
 #include "app/RequestHandler.h"
@@ -14,6 +16,7 @@ const uint8_t SURFACE_ADDRESS = 2;     // ahoi address of the surface modem
 const uint32_t MODEM_BAUD = 115200;    // check against the modem's configuration
 const uint32_t SENSOR_BAUD = 9600;     // Digiquartz default
 const uint32_t WATCHDOG_MS = 8000;     // reboot if loop() stalls this long; longer than the 3 s sensor timeout
+const pin_size_t RTC_ALARM_PIN = 9;    // DS3231 SQW, goes low at the start of every minute
 
 // TODO: set to the GPIO pins wired to the RS-232 level shifter (check the Adalogger pinout).
 const pin_size_t SENSOR_TX_PIN = 10;
@@ -27,7 +30,13 @@ DataLogger dataLogger(sensor, rtc, storage);
 AhoiModem modem(Serial1, SURFACE_ADDRESS);
 RequestHandler requestHandler(modem, storage);
 
-time_t lastMinute = 0;
+bool alarmOk = false;                  // False: no RTC alarm, so time readings with millis() instead
+volatile bool alarmFired = false;      // Set by the interrupt, read in loop()
+unsigned long lastSampleMs = 0;
+
+void onRtcAlarm() {
+    alarmFired = true;
+}
 
 // Serial commands for the bench: T<unix time> sets the clock, N prints it.
 void handleSerialCommands() {
@@ -39,10 +48,27 @@ void handleSerialCommands() {
 
     if (line.startsWith("T")) {
         rtc.setTime(line.substring(1).toInt());
+        alarmOk = rtc.enableMinuteAlarm();  
         EventLogger::write("rtc: time set");
     } else if (line == "N") {
         Serial.println((unsigned long)rtc.now());
     }
+}
+
+// Sleeps until any interrupt: the RTC alarm, the modem or USB serial.
+void sleepUntilInterrupt() {
+    // The watchdog is paused while asleep.
+    hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
+
+    // Interrupts off around the check, so an alarm that fires just before sleeping isn't missed:
+    // A pending interrupt still wakes __wfi() straight away.
+    noInterrupts();
+    if (!alarmFired) {
+        __wfi();
+    }
+    interrupts();
+
+    rp2040.wdt_begin(WATCHDOG_MS);
 }
 
 void setup() {
@@ -59,6 +85,11 @@ void setup() {
         EventLogger::write("watchdog: recovered from a hang");
     }
 
+    pinMode(RTC_ALARM_PIN, INPUT_PULLUP);   // SQW needs a pull-up
+    attachInterrupt(digitalPinToInterrupt(RTC_ALARM_PIN), onRtcAlarm, FALLING);
+    alarmOk = rtcOk && rtc.enableMinuteAlarm();
+    if (!alarmOk) EventLogger::write("rtc: minute alarm unavailable, not sleeping");
+
     sensorSerial.begin(SENSOR_BAUD);
     Serial1.begin(MODEM_BAUD);
     EventLogger::write("node started");
@@ -67,17 +98,27 @@ void setup() {
 }
 
 void loop() {
-    rp2040.wdt_reset();   // tell the watchdog the loop is still running
+    rp2040.wdt_reset();   // Tell the watchdog the loop is still running.
     handleSerialCommands();
 
-    // Take one reading at the start of every minute.
-    time_t minute = rtc.now() / 60;
-    if (minute != lastMinute) {
-        lastMinute = minute;
+    if (alarmOk) {
+        // Normal case: the RTC alarm wakes the board once a minute.
+        if (alarmFired) {
+            alarmFired = false;
+            rtc.clearAlarm();
+            dataLogger.sample();
+        }
+    } else if (millis() - lastSampleMs >= 60000) {
+        // Fallback without RTC alarm: time readings with millis(), no sleep.
+        lastSampleMs = millis();
         dataLogger.sample();
     }
 
-    // TODO: only during communication windows, and sleep in between.
+    // TODO: only during communication windows.
     requestHandler.poll();
+
+    if (alarmOk) {
+        sleepUntilInterrupt();
+    }
 }
 #endif

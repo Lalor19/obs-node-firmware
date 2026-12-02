@@ -13,8 +13,8 @@ bool AhoiModem::send(const char* buf, int len) {
 
     AhoiPacket p = {};
     p.src = 0;  // Modem fills in own address.
-    p.dst = surface;
-    p.type = static_cast<uint8_t>(PacketType::DATA);
+    p.dst = destination;
+    p.type = sendType;
     p.status = ACK_PLAIN;
     p.dsn = seq++;
     p.len = len;
@@ -52,7 +52,7 @@ int AhoiModem::receive(char* buf, int len) {
 
         if (p.type == static_cast<uint8_t>(PacketType::ACK)) {
             ackCount++;
-        } else if (p.type == static_cast<uint8_t>(PacketType::REQUEST)) {
+        } else if (p.type == receiveType) {
             int n = p.len < len ? p.len : len;
             memcpy(buf, p.payload, n);
             return n;
